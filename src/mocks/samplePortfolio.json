@@ -1,0 +1,120 @@
+{
+  "fxUsdToCad": 1.38,
+  "cadCash": 13800,
+  "usdCash": 6000,
+  "options": 4500,
+  "lastRefreshedAt": "2026-12-07T18:30:00.000Z",
+  "holdings": [
+    {
+      "id": "row-nvda",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "NVDA",
+      "usdShares": 220,
+      "usdPrice": 145.5,
+      "usdCostBasis": 92.0
+    },
+    {
+      "id": "row-msft",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "MSFT",
+      "usdShares": 55,
+      "usdPrice": 430.0,
+      "usdCostBasis": 350.0
+    },
+    {
+      "id": "row-btc",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "BTC-USD",
+      "usdShares": 0.22,
+      "usdPrice": 94000.0,
+      "usdCostBasis": 62000.0
+    },
+    {
+      "id": "row-shop",
+      "cadTicker": "SHOP.TO",
+      "cadShares": 80,
+      "cadPrice": 151.8,
+      "cadCostBasis": 110.0,
+      "usdTicker": "SHOP",
+      "usdShares": 70,
+      "usdPrice": 110.0,
+      "usdCostBasis": 82.0
+    },
+    {
+      "id": "row-xeqt",
+      "cadTicker": "XEQT.TO",
+      "cadShares": 520,
+      "cadPrice": 34.5,
+      "cadCostBasis": 29.0,
+      "usdTicker": "",
+      "usdShares": 0,
+      "usdPrice": null,
+      "usdCostBasis": 0
+    },
+    {
+      "id": "row-eth",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "ETH-USD",
+      "usdShares": 3.2,
+      "usdPrice": 3500.0,
+      "usdCostBasis": 2650.0
+    },
+    {
+      "id": "row-ry",
+      "cadTicker": "RY.TO",
+      "cadShares": 65,
+      "cadPrice": 172.5,
+      "cadCostBasis": 140.0,
+      "usdTicker": "",
+      "usdShares": 0,
+      "usdPrice": null,
+      "usdCostBasis": 0
+    },
+    {
+      "id": "row-pltr",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "PLTR",
+      "usdShares": 12,
+      "usdPrice": 62.5,
+      "usdCostBasis": 35.0
+    },
+    {
+      "id": "row-broken-single",
+      "cadTicker": "",
+      "cadShares": 0,
+      "cadPrice": null,
+      "cadCostBasis": 0,
+      "usdTicker": "BROKEN",
+      "usdShares": 50,
+      "usdPrice": null,
+      "usdCostBasis": 20.0
+    },
+    {
+      "id": "row-broken-partial",
+      "cadTicker": "BNS.TO",
+      "cadShares": 40,
+      "cadPrice": 74.0,
+      "cadCostBasis": 65.0,
+      "usdTicker": "BNS",
+      "usdShares": 10,
+      "usdPrice": null,
+      "usdCostBasis": 50.0
+    }
+  ],
+  "visualizationTabs": []
+}
