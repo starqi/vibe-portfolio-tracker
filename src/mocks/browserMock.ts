@@ -1,5 +1,7 @@
 import type {
   CanvasNodeLayout,
+  CashItemData,
+  CashItemRowView,
   HoldingData,
   HoldingRowView,
   LoadResult,
@@ -9,17 +11,24 @@ import type {
   SaveResult,
   VisualizationTab,
 } from '../types';
-import { CASH_ITEM_ID, OPTIONS_ITEM_ID } from '../viz/layout';
 import samplePortfolio from './samplePortfolio.json';
 
 const STORAGE_KEY = 'portfolio-tracker.browser-mock.v1';
+const LEGACY_CASH_ITEM_ID = 'cash';
+const LEGACY_OPTIONS_ITEM_ID = 'options';
 
-function cleanNum(value: number): number {
-  return Number.isFinite(value) ? value : 0;
+type StoredPortfolioInput = Partial<PortfolioData> & {
+  cadCash?: number;
+  usdCash?: number;
+  options?: number;
+};
+
+function cleanNum(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function cleanOptNum(value: number | null): number | null {
-  return value !== null && Number.isFinite(value) ? value : null;
+function cleanOptNum(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function cleanUnitCoord(value: number): number {
@@ -29,11 +38,86 @@ function cleanUnitCoord(value: number): number {
   return value;
 }
 
-function sanitizePortfolio(input: PortfolioData): PortfolioData {
+function resolveBookAndMarket(
+  costBasis: number | null,
+  cash: number | null,
+): { book: number; market: number } {
+  const cb = cleanOptNum(costBasis);
+  const val = cleanOptNum(cash);
+  if (cb !== null && val !== null) return { book: cb, market: val };
+  if (cb === null && val !== null) return { book: val, market: val };
+  if (cb !== null && val === null) return { book: cb, market: cb };
+  return { book: 0, market: 0 };
+}
+
+function computeGainLossPercentage(
+  totalUsdBook: number,
+  totalUsdMarket: number,
+): number | null {
+  if (
+    Number.isFinite(totalUsdBook) &&
+    Number.isFinite(totalUsdMarket) &&
+    totalUsdBook !== 0
+  ) {
+    return ((totalUsdMarket - totalUsdBook) / Math.abs(totalUsdBook)) * 100;
+  }
+  return null;
+}
+
+function migrateLegacyCashItems(
+  legacyCadCash: number | undefined,
+  legacyUsdCash: number | undefined,
+  legacyOptions: number | undefined,
+): CashItemData[] {
+  const cad = cleanNum(legacyCadCash);
+  const usd = cleanNum(legacyUsdCash);
+  const opt = cleanNum(legacyOptions);
+
+  return [
+    {
+      id: LEGACY_CASH_ITEM_ID,
+      title: 'Cash',
+      cadCostBasis: null,
+      cadCash: cad !== 0 ? cad : null,
+      usdCostBasis: null,
+      usdCash: usd !== 0 ? usd : null,
+    },
+    {
+      id: LEGACY_OPTIONS_ITEM_ID,
+      title: 'Options',
+      cadCostBasis: null,
+      cadCash: null,
+      usdCostBasis: null,
+      usdCash: opt !== 0 ? opt : null,
+    },
+  ];
+}
+
+function sanitizePortfolio(input: StoredPortfolioInput): PortfolioData {
   const rawFx = cleanNum(input.fxUsdToCad);
   const fxUsdToCad = rawFx > 0 ? rawFx : 1;
 
-  const holdings: HoldingData[] = input.holdings.map((h) => ({
+  const hasLegacyFields =
+    input.cadCash !== undefined ||
+    input.usdCash !== undefined ||
+    input.options !== undefined;
+
+  const incomingCashItems = Array.isArray(input.cashItems) ? input.cashItems : [];
+  const rawCashItems =
+    incomingCashItems.length === 0 && hasLegacyFields
+      ? migrateLegacyCashItems(input.cadCash, input.usdCash, input.options)
+      : incomingCashItems;
+
+  const cashItems: CashItemData[] = rawCashItems.map((item) => ({
+    id: item.id,
+    title: item.title.trim(),
+    cadCostBasis: cleanOptNum(item.cadCostBasis),
+    cadCash: cleanOptNum(item.cadCash),
+    usdCostBasis: cleanOptNum(item.usdCostBasis),
+    usdCash: cleanOptNum(item.usdCash),
+  }));
+
+  const holdings: HoldingData[] = (input.holdings ?? []).map((h) => ({
     id: h.id,
     cadTicker: h.cadTicker.trim().toUpperCase(),
     cadShares: cleanNum(h.cadShares),
@@ -45,12 +129,16 @@ function sanitizePortfolio(input: PortfolioData): PortfolioData {
     usdCostBasis: cleanNum(h.usdCostBasis),
   }));
 
-  const validHoldingIds = new Set(holdings.map((h) => h.id));
+  const validItemIds = new Set<string>([
+    ...cashItems.map((c) => c.id),
+    ...holdings.map((h) => h.id),
+  ]);
   const seenTabIds = new Set<string>();
   const visualizationTabs: VisualizationTab[] = [];
 
-  for (let idx = 0; idx < (input.visualizationTabs ?? []).length; idx += 1) {
-    const tab = input.visualizationTabs[idx];
+  const rawTabs = input.visualizationTabs ?? [];
+  for (let idx = 0; idx < rawTabs.length; idx += 1) {
+    const tab = rawTabs[idx];
     const id = tab.id.trim();
     if (id === '' || seenTabIds.has(id)) continue;
     seenTabIds.add(id);
@@ -64,10 +152,7 @@ function sanitizePortfolio(input: PortfolioData): PortfolioData {
     for (let i = rawNodes.length - 1; i >= 0; i -= 1) {
       const node = rawNodes[i];
       const itemId = node.itemId.trim();
-      const isKnown =
-        itemId === CASH_ITEM_ID ||
-        itemId === OPTIONS_ITEM_ID ||
-        validHoldingIds.has(itemId);
+      const isKnown = validItemIds.has(itemId);
       if (!isKnown || seenItemIds.has(itemId)) continue;
       seenItemIds.add(itemId);
       dedupedReversed.push({
@@ -84,9 +169,7 @@ function sanitizePortfolio(input: PortfolioData): PortfolioData {
 
   return {
     fxUsdToCad,
-    cadCash: cleanNum(input.cadCash),
-    usdCash: cleanNum(input.usdCash),
-    options: cleanNum(input.options),
+    cashItems,
     lastRefreshedAt: input.lastRefreshedAt ?? null,
     holdings,
     visualizationTabs,
@@ -94,11 +177,35 @@ function sanitizePortfolio(input: PortfolioData): PortfolioData {
 }
 
 function calculateSnapshot(input: PortfolioData): PortfolioSnapshot {
-  const fx = Number.isFinite(input.fxUsdToCad) && input.fxUsdToCad > 0 ? input.fxUsdToCad : 1;
-  const cadCash = cleanNum(input.cadCash);
-  const usdCash = cleanNum(input.usdCash);
-  const options = cleanNum(input.options);
-  const totalUsdCash = cadCash / fx + usdCash;
+  const fx =
+    Number.isFinite(input.fxUsdToCad) && input.fxUsdToCad > 0
+      ? input.fxUsdToCad
+      : 1;
+
+  let totalCashItemsUsdBook = 0;
+  let totalCashItemsUsdMarket = 0;
+
+  const intermediateCash = input.cashItems.map((item) => {
+    const cad = resolveBookAndMarket(item.cadCostBasis, item.cadCash);
+    const usd = resolveBookAndMarket(item.usdCostBasis, item.usdCash);
+
+    const totalUsdBook = cad.book / fx + usd.book;
+    const totalUsdMarket = cad.market / fx + usd.market;
+    const gainLossPercentage = computeGainLossPercentage(
+      totalUsdBook,
+      totalUsdMarket,
+    );
+
+    totalCashItemsUsdBook += totalUsdBook;
+    totalCashItemsUsdMarket += totalUsdMarket;
+
+    return {
+      item,
+      totalUsdBook,
+      totalUsdMarket,
+      gainLossPercentage,
+    };
+  });
 
   let totalHoldingsUsdBook = 0;
   let totalHoldingsUsdMarket = 0;
@@ -118,7 +225,10 @@ function calculateSnapshot(input: PortfolioData): PortfolioSnapshot {
 
     const totalUsdBook = cadBook / fx + usdBook;
     const totalUsdMarket = cadMarket / fx + usdMarket;
-    const gainLoss = totalUsdMarket - totalUsdBook;
+    const gainLossPercentage = computeGainLossPercentage(
+      totalUsdBook,
+      totalUsdMarket,
+    );
 
     totalHoldingsUsdBook += totalUsdBook;
     totalHoldingsUsdMarket += totalUsdMarket;
@@ -129,15 +239,29 @@ function calculateSnapshot(input: PortfolioData): PortfolioSnapshot {
       usdMarket,
       totalUsdBook,
       totalUsdMarket,
-      gainLoss,
+      gainLossPercentage,
     };
   });
 
-  const grandTotalUsdBook = totalHoldingsUsdBook + totalUsdCash + options;
-  const grandTotalUsdMarket = totalHoldingsUsdMarket + totalUsdCash + options;
-  const totalGainLoss = totalHoldingsUsdMarket - totalHoldingsUsdBook;
-  const cashPercentage =
-    grandTotalUsdMarket > 0 ? (totalUsdCash / grandTotalUsdMarket) * 100 : 0;
+  const grandTotalUsdBook = totalCashItemsUsdBook + totalHoldingsUsdBook;
+  const grandTotalUsdMarket = totalCashItemsUsdMarket + totalHoldingsUsdMarket;
+  const totalGainLossPercentage = computeGainLossPercentage(
+    grandTotalUsdBook,
+    grandTotalUsdMarket,
+  );
+
+  const cashRows: CashItemRowView[] = intermediateCash.map((entry) => ({
+    ...entry.item,
+    totalUsdBook: entry.totalUsdBook,
+    totalUsdMarket: entry.totalUsdMarket,
+    gainLossPercentage: entry.gainLossPercentage,
+    bookPercentage:
+      grandTotalUsdBook > 0 ? (entry.totalUsdBook / grandTotalUsdBook) * 100 : 0,
+    marketPercentage:
+      grandTotalUsdMarket > 0
+        ? (entry.totalUsdMarket / grandTotalUsdMarket) * 100
+        : 0,
+  }));
 
   const rows: HoldingRowView[] = intermediate.map((item) => ({
     ...item.row,
@@ -145,28 +269,28 @@ function calculateSnapshot(input: PortfolioData): PortfolioSnapshot {
     usdMarket: item.usdMarket,
     totalUsdBook: item.totalUsdBook,
     totalUsdMarket: item.totalUsdMarket,
-    gainLoss: item.gainLoss,
+    gainLossPercentage: item.gainLossPercentage,
     bookPercentage:
       grandTotalUsdBook > 0 ? (item.totalUsdBook / grandTotalUsdBook) * 100 : 0,
     marketPercentage:
-      grandTotalUsdMarket > 0 ? (item.totalUsdMarket / grandTotalUsdMarket) * 100 : 0,
+      grandTotalUsdMarket > 0
+        ? (item.totalUsdMarket / grandTotalUsdMarket) * 100
+        : 0,
   }));
 
   return {
     summary: {
       fxUsdToCad: fx,
-      cadCash,
-      usdCash,
-      totalUsdCash,
-      options,
-      cashPercentage,
+      totalCashItemsUsdBook,
+      totalCashItemsUsdMarket,
       totalHoldingsUsdBook,
       totalHoldingsUsdMarket,
-      totalGainLoss,
+      totalGainLossPercentage,
       grandTotalUsdBook,
       grandTotalUsdMarket,
       lastRefreshedAt: input.lastRefreshedAt,
     },
+    cashRows,
     rows,
     visualizationTabs: input.visualizationTabs,
   };
@@ -176,12 +300,12 @@ function readStoredMock(): PortfolioData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw !== null) {
-      return sanitizePortfolio(JSON.parse(raw) as PortfolioData);
+      return sanitizePortfolio(JSON.parse(raw) as StoredPortfolioInput);
     }
   } catch {
     // Fall back to bundled sample fixture.
   }
-  return sanitizePortfolio(structuredClone(samplePortfolio) as PortfolioData);
+  return sanitizePortfolio(structuredClone(samplePortfolio) as StoredPortfolioInput);
 }
 
 function writeStoredMock(data: PortfolioData): string {

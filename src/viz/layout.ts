@@ -1,8 +1,5 @@
 import type { CanvasNodeLayout, PortfolioSnapshot } from '../types';
 
-export const CASH_ITEM_ID = 'cash';
-export const OPTIONS_ITEM_ID = 'options';
-
 export const CANVAS_PADDING = 16;
 const CARD_ASPECT_RATIO = 4 / 3;
 const TARGET_AREA_COVERAGE = 0.3;
@@ -14,7 +11,7 @@ const COMPACT_MIN_CARD_WIDTH = 62;
 const COMPACT_MIN_CARD_HEIGHT = 46;
 const LAYOUT_GAP = 16;
 
-export type VizItemKind = 'holding' | 'cash' | 'options';
+export type VizItemKind = 'manual' | 'holding';
 
 export interface VizItem {
   itemId: string;
@@ -67,11 +64,12 @@ function formatShortSharesNote(
 
 /**
  * Extracts strictly non-broken items for visualization:
- * - Holdings: 1 item per row (CAD + USD combined), requires at least one ticker,
+ * - Section 0 manual/cash rows: 1 item per row with non-empty Title and non-zero
+ *   totalUsdMarket. Untitled rows with non-zero value count as broken/hidden.
+ * - Section 1 holdings: 1 item per row (CAD + USD combined), requires at least one ticker,
  *   non-zero totalUsdMarket (negative values are valid short positions), and every
  *   side with non-zero shares must have a non-null price.
  *   Label prefers USD ticker, falling back to CAD ticker.
- * - CASH and OPTIONS: included when USD value > 0.
  * - Card areas scale by |usdValue| (gross magnitude); displayed percentages reflect
  *   signed net weights across visible items (falling back to signed gross if net <= 0).
  */
@@ -86,6 +84,31 @@ export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems 
   }> = [];
 
   let hiddenBrokenCount = 0;
+
+  for (const cashRow of snapshot.cashRows) {
+    const title = cashRow.title.trim();
+    const hasValidMarket =
+      Number.isFinite(cashRow.totalUsdMarket) && cashRow.totalUsdMarket !== 0;
+
+    if (title === '') {
+      if (hasValidMarket) {
+        hiddenBrokenCount += 1;
+      }
+      continue;
+    }
+
+    if (!hasValidMarket) {
+      continue;
+    }
+
+    rawItems.push({
+      itemId: cashRow.id,
+      label: title,
+      kind: 'manual',
+      isShort: cashRow.totalUsdMarket < 0,
+      usdValue: cashRow.totalUsdMarket,
+    });
+  }
 
   for (const row of snapshot.rows) {
     const cadTicker = row.cadTicker.trim();
@@ -126,26 +149,6 @@ export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems 
         ? formatShortSharesNote(row.cadShares, row.usdShares)
         : undefined,
       usdValue: row.totalUsdMarket,
-    });
-  }
-
-  if (snapshot.summary.totalUsdCash > 0) {
-    rawItems.push({
-      itemId: CASH_ITEM_ID,
-      label: 'CASH',
-      kind: 'cash',
-      isShort: false,
-      usdValue: snapshot.summary.totalUsdCash,
-    });
-  }
-
-  if (snapshot.summary.options > 0) {
-    rawItems.push({
-      itemId: OPTIONS_ITEM_ID,
-      label: 'OPTIONS',
-      kind: 'options',
-      isShort: false,
-      usdValue: snapshot.summary.options,
     });
   }
 

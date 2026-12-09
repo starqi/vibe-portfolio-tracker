@@ -309,8 +309,8 @@ export function VisualizationCanvas({
       <div ref={canvasRef} className="viz-canvas" data-testid="viz-canvas">
         {items.length === 0 ? (
           <div className="viz-empty">
-            No non-broken holdings, cash, or options to visualize yet. Add rows or
-            refresh prices in the <strong>Holdings</strong> tab.
+            No non-broken items to visualize yet. Add rows or refresh prices in
+            the <strong>Holdings</strong> tab.
           </div>
         ) : (
           hasMeasuredCanvas &&

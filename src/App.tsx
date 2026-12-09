@@ -9,6 +9,7 @@ import { HOLDINGS_TAB_ID, TabBar } from './components/TabBar';
 import { VisualizationCanvas } from './components/VisualizationCanvas';
 import type {
   CanvasNodeLayout,
+  CashItemData,
   HoldingData,
   PortfolioData,
   PortfolioSnapshot,
@@ -17,12 +18,16 @@ import type {
 } from './types';
 import './App.css';
 
+type NumericCashField =
+  | 'cadCostBasis'
+  | 'cadCash'
+  | 'usdCostBasis'
+  | 'usdCash';
 type NumericHoldingField =
   | 'cadShares'
   | 'cadCostBasis'
   | 'usdShares'
   | 'usdCostBasis';
-type NumericSummaryField = 'fxUsdToCad' | 'cadCash' | 'usdCash' | 'options';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 const AUTO_SAVE_DELAY_MS = 400;
@@ -45,13 +50,20 @@ function formatOptionalPrice(
   return formatCurrency(value, currency);
 }
 
-function formatSignedCurrency(value: number): string {
-  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  const abs = Math.abs(value).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return `${sign}$${abs}`;
+function formatSignedPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  const rounded = Number(value.toFixed(2));
+  if (rounded === 0) return '0.00%';
+  const sign = rounded > 0 ? '+' : '';
+  return `${sign}${rounded.toFixed(2)}%`;
+}
+
+function gainToneClass(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '';
+  const rounded = Number(value.toFixed(2));
+  if (rounded > 0) return 'gain-pos';
+  if (rounded < 0) return 'gain-neg';
+  return '';
 }
 
 function formatPercent(value: number): string {
@@ -87,12 +99,24 @@ function parseNum(raw: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function parseOptNum(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function snapshotToData(snapshot: PortfolioSnapshot): PortfolioData {
   return {
     fxUsdToCad: snapshot.summary.fxUsdToCad,
-    cadCash: snapshot.summary.cadCash,
-    usdCash: snapshot.summary.usdCash,
-    options: snapshot.summary.options,
+    cashItems: snapshot.cashRows.map((item): CashItemData => ({
+      id: item.id,
+      title: item.title,
+      cadCostBasis: item.cadCostBasis,
+      cadCash: item.cadCash,
+      usdCostBasis: item.usdCostBasis,
+      usdCash: item.usdCash,
+    })),
     lastRefreshedAt: snapshot.summary.lastRefreshedAt,
     holdings: snapshot.rows.map((row): HoldingData => ({
       id: row.id,
@@ -116,6 +140,105 @@ function nextDefaultViewName(existingTabs: VisualizationTab[]): string {
     index += 1;
   }
   return `View ${index}`;
+}
+
+function TitleCell({
+  value,
+  placeholder,
+  onCommit,
+  onBlurFlush,
+}: {
+  value: string;
+  placeholder?: string;
+  onCommit: (next: string) => void;
+  onBlurFlush?: () => void;
+}) {
+  const [draft, setDraft] = useState<string>(value);
+  const [editing, setEditing] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(value);
+    }
+  }, [value, editing]);
+
+  return (
+    <input
+      className="sheet-input sheet-input-title"
+      type="text"
+      placeholder={placeholder}
+      value={draft}
+      onFocus={() => setEditing(true)}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setDraft(nextText);
+        onCommit(nextText);
+      }}
+      onBlur={() => {
+        setEditing(false);
+        const trimmed = draft.trim();
+        setDraft(trimmed);
+        if (trimmed !== value) {
+          onCommit(trimmed);
+        }
+        onBlurFlush?.();
+      }}
+    />
+  );
+}
+
+function OptionalNumberCell({
+  value,
+  step = 'any',
+  onCommit,
+  onBlurFlush,
+}: {
+  value: number | null;
+  step?: string;
+  onCommit: (next: number | null) => void;
+  onBlurFlush?: () => void;
+}) {
+  const [draft, setDraft] = useState<string>(
+    value === null ? '' : String(value),
+  );
+  const [editing, setEditing] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(value === null ? '' : String(value));
+    }
+  }, [value, editing]);
+
+  return (
+    <input
+      className="sheet-input sheet-input-num"
+      type="number"
+      step={step}
+      value={draft}
+      onFocus={() => setEditing(true)}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setDraft(nextText);
+        if (nextText === '') {
+          onCommit(null);
+        } else if (nextText !== '-' && nextText !== '.' && nextText !== '-.') {
+          const parsed = parseOptNum(nextText);
+          if (parsed !== null) {
+            onCommit(parsed);
+          }
+        }
+      }}
+      onBlur={() => {
+        setEditing(false);
+        const committed = parseOptNum(draft);
+        setDraft(committed === null ? '' : String(committed));
+        if (committed !== value) {
+          onCommit(committed);
+        }
+        onBlurFlush?.();
+      }}
+    />
+  );
 }
 
 function NumberCell({
@@ -323,13 +446,64 @@ function App() {
     }
   }
 
-  function handleSummaryChange(field: NumericSummaryField, value: number): void {
+  function handleFxChange(value: number): void {
     if (snapshot === null) return;
     const nextData = structuredClone(
       latestDataRef.current ?? snapshotToData(snapshot),
     );
-    nextData[field] = value;
+    nextData.fxUsdToCad = value;
     applyEdit(nextData, false);
+  }
+
+  function handleCashTitleChange(itemId: string, title: string): void {
+    if (snapshot === null) return;
+    const nextData = structuredClone(
+      latestDataRef.current ?? snapshotToData(snapshot),
+    );
+    const target = nextData.cashItems.find((item) => item.id === itemId);
+    if (target === undefined) return;
+    target.title = title;
+    applyEdit(nextData, false);
+  }
+
+  function handleCashNumberChange(
+    itemId: string,
+    field: NumericCashField,
+    value: number | null,
+  ): void {
+    if (snapshot === null) return;
+    const nextData = structuredClone(
+      latestDataRef.current ?? snapshotToData(snapshot),
+    );
+    const target = nextData.cashItems.find((item) => item.id === itemId);
+    if (target === undefined) return;
+    target[field] = value;
+    applyEdit(nextData, false);
+  }
+
+  function handleAddCashRow(): void {
+    if (snapshot === null) return;
+    const nextData = structuredClone(
+      latestDataRef.current ?? snapshotToData(snapshot),
+    );
+    nextData.cashItems.push({
+      id: `cash-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: '',
+      cadCostBasis: null,
+      cadCash: null,
+      usdCostBasis: null,
+      usdCash: null,
+    });
+    applyEdit(nextData, true);
+  }
+
+  function handleDeleteCashRow(itemId: string): void {
+    if (snapshot === null) return;
+    const nextData = structuredClone(
+      latestDataRef.current ?? snapshotToData(snapshot),
+    );
+    nextData.cashItems = nextData.cashItems.filter((item) => item.id !== itemId);
+    applyEdit(nextData, true);
   }
 
   function handleTickerChange(
@@ -485,7 +659,7 @@ function App() {
     );
   }
 
-  const { summary, rows, visualizationTabs } = snapshot;
+  const { summary, cashRows, rows, visualizationTabs } = snapshot;
   const activeVizTab =
     activeTabId === HOLDINGS_TAB_ID
       ? null
@@ -565,7 +739,7 @@ function App() {
                   <NumberCell
                     value={Number(summary.fxUsdToCad.toFixed(4))}
                     step="0.0001"
-                    onCommit={(v) => handleSummaryChange('fxUsdToCad', v)}
+                    onCommit={handleFxChange}
                     onBlurFlush={flushPendingSave}
                   />
                 </label>
@@ -607,48 +781,120 @@ function App() {
             )}
 
             <section className="sheet-section">
-              <div className="section-label">Row 0 — Cash &amp; Options</div>
+              <div className="section-header">
+                <div className="section-label">
+                  Section 0 — Cash &amp; Manual Assets
+                </div>
+                <button
+                  className="add-btn"
+                  type="button"
+                  onClick={handleAddCashRow}
+                >
+                  + Add Row
+                </button>
+              </div>
               <div className="table-wrap">
-                <table className="sheet-table summary-table">
+                <table className="sheet-table cash-table">
                   <thead>
                     <tr>
+                      <th className="col-title">Title</th>
+                      <th>CAD Cost Basis</th>
                       <th>CAD Cash</th>
+                      <th>USD Cost Basis</th>
                       <th>USD Cash</th>
-                      <th>Total USD Cash</th>
-                      <th>Options</th>
-                      <th>% Cash</th>
+                      <th>Total USD Book</th>
+                      <th>Total USD Market</th>
+                      <th>Gain/Loss %</th>
+                      <th>Book %</th>
+                      <th>Market %</th>
+                      <th className="col-action" />
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td className="editable-cell">
-                        <NumberCell
-                          value={summary.cadCash}
-                          onCommit={(v) => handleSummaryChange('cadCash', v)}
-                          onBlurFlush={flushPendingSave}
-                        />
-                      </td>
-                      <td className="editable-cell">
-                        <NumberCell
-                          value={summary.usdCash}
-                          onCommit={(v) => handleSummaryChange('usdCash', v)}
-                          onBlurFlush={flushPendingSave}
-                        />
-                      </td>
-                      <td className="computed-cell num">
-                        {formatCurrency(summary.totalUsdCash, 'USD')}
-                      </td>
-                      <td className="editable-cell">
-                        <NumberCell
-                          value={summary.options}
-                          onCommit={(v) => handleSummaryChange('options', v)}
-                          onBlurFlush={flushPendingSave}
-                        />
-                      </td>
-                      <td className="computed-cell num">
-                        {formatPercent(summary.cashPercentage)}
-                      </td>
-                    </tr>
+                    {cashRows.map((item) => {
+                      const gainClass = gainToneClass(item.gainLossPercentage);
+                      return (
+                        <tr key={item.id}>
+                          <td className="editable-cell">
+                            <TitleCell
+                              value={item.title}
+                              placeholder="e.g. CIBC Chequing"
+                              onCommit={(v) => handleCashTitleChange(item.id, v)}
+                              onBlurFlush={flushPendingSave}
+                            />
+                          </td>
+                          <td className="editable-cell">
+                            <OptionalNumberCell
+                              value={item.cadCostBasis}
+                              onCommit={(v) =>
+                                handleCashNumberChange(
+                                  item.id,
+                                  'cadCostBasis',
+                                  v,
+                                )
+                              }
+                              onBlurFlush={flushPendingSave}
+                            />
+                          </td>
+                          <td className="editable-cell">
+                            <OptionalNumberCell
+                              value={item.cadCash}
+                              onCommit={(v) =>
+                                handleCashNumberChange(item.id, 'cadCash', v)
+                              }
+                              onBlurFlush={flushPendingSave}
+                            />
+                          </td>
+                          <td className="editable-cell">
+                            <OptionalNumberCell
+                              value={item.usdCostBasis}
+                              onCommit={(v) =>
+                                handleCashNumberChange(
+                                  item.id,
+                                  'usdCostBasis',
+                                  v,
+                                )
+                              }
+                              onBlurFlush={flushPendingSave}
+                            />
+                          </td>
+                          <td className="editable-cell">
+                            <OptionalNumberCell
+                              value={item.usdCash}
+                              onCommit={(v) =>
+                                handleCashNumberChange(item.id, 'usdCash', v)
+                              }
+                              onBlurFlush={flushPendingSave}
+                            />
+                          </td>
+                          <td className="computed-cell num">
+                            {formatCurrency(item.totalUsdBook, 'USD')}
+                          </td>
+                          <td className="computed-cell num">
+                            {formatCurrency(item.totalUsdMarket, 'USD')}
+                          </td>
+                          <td className={`computed-cell num ${gainClass}`}>
+                            {formatSignedPercent(item.gainLossPercentage)}
+                          </td>
+                          <td className="computed-cell num">
+                            {formatPercent(item.bookPercentage)}
+                          </td>
+                          <td className="computed-cell num">
+                            {formatPercent(item.marketPercentage)}
+                          </td>
+                          <td className="action-cell">
+                            <button
+                              className="delete-btn"
+                              type="button"
+                              title="Delete row"
+                              onClick={() => handleDeleteCashRow(item.id)}
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -656,7 +902,7 @@ function App() {
 
             <section className="sheet-section">
               <div className="section-header">
-                <div className="section-label">Row 1 — Holdings</div>
+                <div className="section-label">Section 1 — Holdings</div>
                 <button
                   className="add-btn"
                   type="button"
@@ -682,7 +928,7 @@ function App() {
                       <th>USD Market</th>
                       <th>Total USD Book</th>
                       <th>Total USD Market</th>
-                      <th>Gain/Loss</th>
+                      <th>Gain/Loss %</th>
                       <th>Book %</th>
                       <th>Market %</th>
                       <th className="col-action" />
@@ -690,12 +936,7 @@ function App() {
                   </thead>
                   <tbody>
                     {rows.map((row) => {
-                      const gainClass =
-                        row.gainLoss > 0
-                          ? 'gain-pos'
-                          : row.gainLoss < 0
-                            ? 'gain-neg'
-                            : '';
+                      const gainClass = gainToneClass(row.gainLossPercentage);
                       return (
                         <tr key={row.id}>
                           <td className="editable-cell">
@@ -801,7 +1042,7 @@ function App() {
                             {formatCurrency(row.totalUsdMarket, 'USD')}
                           </td>
                           <td className={`computed-cell num ${gainClass}`}>
-                            {formatSignedCurrency(row.gainLoss)}
+                            {formatSignedPercent(row.gainLossPercentage)}
                           </td>
                           <td className="computed-cell num">
                             {formatPercent(row.bookPercentage)}
@@ -823,44 +1064,6 @@ function App() {
                       );
                     })}
                   </tbody>
-                  <tfoot>
-                    <tr>
-                      <td colSpan={10} className="total-label">
-                        Holdings Subtotal
-                      </td>
-                      <td className="computed-cell num total-val">
-                        {formatCurrency(summary.totalHoldingsUsdBook, 'USD')}
-                      </td>
-                      <td className="computed-cell num total-val">
-                        {formatCurrency(summary.totalHoldingsUsdMarket, 'USD')}
-                      </td>
-                      <td
-                        className={`computed-cell num total-val ${
-                          summary.totalGainLoss > 0
-                            ? 'gain-pos'
-                            : summary.totalGainLoss < 0
-                              ? 'gain-neg'
-                              : ''
-                        }`}
-                      >
-                        {formatSignedCurrency(summary.totalGainLoss)}
-                      </td>
-                      <td className="computed-cell num total-val">
-                        {formatPercent(
-                          rows.reduce((acc, row) => acc + row.bookPercentage, 0),
-                        )}
-                      </td>
-                      <td className="computed-cell num total-val">
-                        {formatPercent(
-                          rows.reduce(
-                            (acc, row) => acc + row.marketPercentage,
-                            0,
-                          ),
-                        )}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             </section>

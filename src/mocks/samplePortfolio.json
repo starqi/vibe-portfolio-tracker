@@ -1,8 +1,39 @@
 {
   "fxUsdToCad": 1.38,
-  "cadCash": 13800,
-  "usdCash": 6000,
-  "options": 4500,
+  "cashItems": [
+    {
+      "id": "cash-cibc",
+      "title": "CIBC Chequing",
+      "cadCostBasis": null,
+      "cadCash": 13800,
+      "usdCostBasis": null,
+      "usdCash": 3500
+    },
+    {
+      "id": "cash-ibkr",
+      "title": "IBKR Cash",
+      "cadCostBasis": null,
+      "cadCash": null,
+      "usdCostBasis": null,
+      "usdCash": 2500
+    },
+    {
+      "id": "options-a",
+      "title": "Options A",
+      "cadCostBasis": null,
+      "cadCash": null,
+      "usdCostBasis": 3200,
+      "usdCash": 4500
+    },
+    {
+      "id": "fund-a",
+      "title": "Fund A",
+      "cadCostBasis": null,
+      "cadCash": null,
+      "usdCostBasis": 10000,
+      "usdCash": 12400
+    }
+  ],
   "lastRefreshedAt": "2026-12-07T18:30:00.000Z",
   "holdings": [
     {

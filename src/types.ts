@@ -11,6 +11,15 @@ export interface VisualizationTab {
   nodes: CanvasNodeLayout[];
 }
 
+export interface CashItemData {
+  id: string;
+  title: string;
+  cadCostBasis: number | null;
+  cadCash: number | null;
+  usdCostBasis: number | null;
+  usdCash: number | null;
+}
+
 export interface HoldingData {
   id: string;
   cadTicker: string;
@@ -25,12 +34,18 @@ export interface HoldingData {
 
 export interface PortfolioData {
   fxUsdToCad: number;
-  cadCash: number;
-  usdCash: number;
-  options: number;
+  cashItems: CashItemData[];
   lastRefreshedAt: string | null;
   holdings: HoldingData[];
   visualizationTabs: VisualizationTab[];
+}
+
+export interface CashItemRowView extends CashItemData {
+  totalUsdBook: number;
+  totalUsdMarket: number;
+  gainLossPercentage: number | null;
+  bookPercentage: number;
+  marketPercentage: number;
 }
 
 export interface HoldingRowView extends HoldingData {
@@ -38,21 +53,18 @@ export interface HoldingRowView extends HoldingData {
   usdMarket: number;
   totalUsdBook: number;
   totalUsdMarket: number;
-  gainLoss: number;
+  gainLossPercentage: number | null;
   bookPercentage: number;
   marketPercentage: number;
 }
 
 export interface PortfolioSummaryView {
   fxUsdToCad: number;
-  cadCash: number;
-  usdCash: number;
-  totalUsdCash: number;
-  options: number;
-  cashPercentage: number;
+  totalCashItemsUsdBook: number;
+  totalCashItemsUsdMarket: number;
   totalHoldingsUsdBook: number;
   totalHoldingsUsdMarket: number;
-  totalGainLoss: number;
+  totalGainLossPercentage: number | null;
   grandTotalUsdBook: number;
   grandTotalUsdMarket: number;
   lastRefreshedAt: string | null;
@@ -60,6 +72,7 @@ export interface PortfolioSummaryView {
 
 export interface PortfolioSnapshot {
   summary: PortfolioSummaryView;
+  cashRows: CashItemRowView[];
   rows: HoldingRowView[];
   visualizationTabs: VisualizationTab[];
 }

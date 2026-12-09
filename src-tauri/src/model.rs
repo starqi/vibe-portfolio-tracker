@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-pub const CASH_ITEM_ID: &str = "cash";
-pub const OPTIONS_ITEM_ID: &str = "options";
+pub const LEGACY_CASH_ITEM_ID: &str = "cash";
+pub const LEGACY_OPTIONS_ITEM_ID: &str = "options";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +21,21 @@ pub struct VisualizationTab {
     pub name: String,
     #[serde(default)]
     pub nodes: Vec<CanvasNodeLayout>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CashItemData {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub cad_cost_basis: Option<f64>,
+    #[serde(default)]
+    pub cad_cash: Option<f64>,
+    #[serde(default)]
+    pub usd_cost_basis: Option<f64>,
+    #[serde(default)]
+    pub usd_cash: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,13 +56,36 @@ pub struct HoldingData {
 #[serde(rename_all = "camelCase")]
 pub struct PortfolioData {
     pub fx_usd_to_cad: f64,
-    pub cad_cash: f64,
-    pub usd_cash: f64,
-    pub options: f64,
+    #[serde(default)]
+    pub cash_items: Vec<CashItemData>,
     pub last_refreshed_at: Option<String>,
     pub holdings: Vec<HoldingData>,
     #[serde(default)]
     pub visualization_tabs: Vec<VisualizationTab>,
+
+    // Legacy top-level fields accepted on read for backward compatibility, omitted on write.
+    #[serde(rename = "cadCash", default, skip_serializing)]
+    pub legacy_cad_cash: Option<f64>,
+    #[serde(rename = "usdCash", default, skip_serializing)]
+    pub legacy_usd_cash: Option<f64>,
+    #[serde(rename = "options", default, skip_serializing)]
+    pub legacy_options: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CashItemRowView {
+    pub id: String,
+    pub title: String,
+    pub cad_cost_basis: Option<f64>,
+    pub cad_cash: Option<f64>,
+    pub usd_cost_basis: Option<f64>,
+    pub usd_cash: Option<f64>,
+    pub total_usd_book: f64,
+    pub total_usd_market: f64,
+    pub gain_loss_percentage: Option<f64>,
+    pub book_percentage: f64,
+    pub market_percentage: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,7 +104,7 @@ pub struct HoldingRowView {
     pub usd_market: f64,
     pub total_usd_book: f64,
     pub total_usd_market: f64,
-    pub gain_loss: f64,
+    pub gain_loss_percentage: Option<f64>,
     pub book_percentage: f64,
     pub market_percentage: f64,
 }
@@ -75,14 +113,11 @@ pub struct HoldingRowView {
 #[serde(rename_all = "camelCase")]
 pub struct PortfolioSummaryView {
     pub fx_usd_to_cad: f64,
-    pub cad_cash: f64,
-    pub usd_cash: f64,
-    pub total_usd_cash: f64,
-    pub options: f64,
-    pub cash_percentage: f64,
+    pub total_cash_items_usd_book: f64,
+    pub total_cash_items_usd_market: f64,
     pub total_holdings_usd_book: f64,
     pub total_holdings_usd_market: f64,
-    pub total_gain_loss: f64,
+    pub total_gain_loss_percentage: Option<f64>,
     pub grand_total_usd_book: f64,
     pub grand_total_usd_market: f64,
     pub last_refreshed_at: Option<String>,
@@ -92,6 +127,7 @@ pub struct PortfolioSummaryView {
 #[serde(rename_all = "camelCase")]
 pub struct PortfolioSnapshot {
     pub summary: PortfolioSummaryView,
+    pub cash_rows: Vec<CashItemRowView>,
     pub rows: Vec<HoldingRowView>,
     #[serde(default)]
     pub visualization_tabs: Vec<VisualizationTab>,
@@ -145,12 +181,44 @@ fn clean_unit_coord(value: f64) -> f64 {
     }
 }
 
+fn resolve_book_and_market(cost_basis: Option<f64>, cash: Option<f64>) -> (f64, f64) {
+    match (clean_opt_num(cost_basis), clean_opt_num(cash)) {
+        (Some(book), Some(market)) => (book, market),
+        (None, Some(market)) => (market, market),
+        (Some(book), None) => (book, book),
+        (None, None) => (0.0, 0.0),
+    }
+}
+
+fn compute_gain_loss_percentage(total_usd_book: f64, total_usd_market: f64) -> Option<f64> {
+    if total_usd_book.is_finite() && total_usd_market.is_finite() && total_usd_book != 0.0 {
+        Some(((total_usd_market - total_usd_book) / total_usd_book.abs()) * 100.0)
+    } else {
+        None
+    }
+}
+
 pub fn default_portfolio_data() -> PortfolioData {
     PortfolioData {
         fx_usd_to_cad: 1.38,
-        cad_cash: 10000.0,
-        usd_cash: 5000.0,
-        options: 1250.0,
+        cash_items: vec![
+            CashItemData {
+                id: LEGACY_CASH_ITEM_ID.to_string(),
+                title: "Cash".to_string(),
+                cad_cost_basis: None,
+                cad_cash: Some(10000.0),
+                usd_cost_basis: None,
+                usd_cash: Some(5000.0),
+            },
+            CashItemData {
+                id: LEGACY_OPTIONS_ITEM_ID.to_string(),
+                title: "Options".to_string(),
+                cad_cost_basis: None,
+                cad_cash: None,
+                usd_cost_basis: None,
+                usd_cash: Some(1250.0),
+            },
+        ],
         last_refreshed_at: None,
         holdings: vec![HoldingData {
             id: "row-1".to_string(),
@@ -164,12 +232,70 @@ pub fn default_portfolio_data() -> PortfolioData {
             usd_cost_basis: 80.0,
         }],
         visualization_tabs: Vec::new(),
+        legacy_cad_cash: None,
+        legacy_usd_cash: None,
+        legacy_options: None,
     }
+}
+
+fn migrate_legacy_cash_items(
+    legacy_cad_cash: Option<f64>,
+    legacy_usd_cash: Option<f64>,
+    legacy_options: Option<f64>,
+) -> Vec<CashItemData> {
+    let cad = clean_num(legacy_cad_cash.unwrap_or(0.0));
+    let usd = clean_num(legacy_usd_cash.unwrap_or(0.0));
+    let opt = clean_num(legacy_options.unwrap_or(0.0));
+
+    vec![
+        CashItemData {
+            id: LEGACY_CASH_ITEM_ID.to_string(),
+            title: "Cash".to_string(),
+            cad_cost_basis: None,
+            cad_cash: if cad != 0.0 { Some(cad) } else { None },
+            usd_cost_basis: None,
+            usd_cash: if usd != 0.0 { Some(usd) } else { None },
+        },
+        CashItemData {
+            id: LEGACY_OPTIONS_ITEM_ID.to_string(),
+            title: "Options".to_string(),
+            cad_cost_basis: None,
+            cad_cash: None,
+            usd_cost_basis: None,
+            usd_cash: if opt != 0.0 { Some(opt) } else { None },
+        },
+    ]
 }
 
 pub fn sanitize_portfolio(input: PortfolioData) -> PortfolioData {
     let raw_fx = clean_num(input.fx_usd_to_cad);
     let fx_usd_to_cad = if raw_fx > 0.0 { raw_fx } else { 1.0 };
+
+    let has_legacy_cash_fields = input.legacy_cad_cash.is_some()
+        || input.legacy_usd_cash.is_some()
+        || input.legacy_options.is_some();
+
+    let raw_cash_items = if input.cash_items.is_empty() && has_legacy_cash_fields {
+        migrate_legacy_cash_items(
+            input.legacy_cad_cash,
+            input.legacy_usd_cash,
+            input.legacy_options,
+        )
+    } else {
+        input.cash_items
+    };
+
+    let cash_items: Vec<CashItemData> = raw_cash_items
+        .into_iter()
+        .map(|item| CashItemData {
+            id: item.id,
+            title: item.title.trim().to_string(),
+            cad_cost_basis: clean_opt_num(item.cad_cost_basis),
+            cad_cash: clean_opt_num(item.cad_cash),
+            usd_cost_basis: clean_opt_num(item.usd_cost_basis),
+            usd_cash: clean_opt_num(item.usd_cash),
+        })
+        .collect();
 
     let holdings: Vec<HoldingData> = input
         .holdings
@@ -187,7 +313,11 @@ pub fn sanitize_portfolio(input: PortfolioData) -> PortfolioData {
         })
         .collect();
 
-    let valid_holding_ids: HashSet<&str> = holdings.iter().map(|h| h.id.as_str()).collect();
+    let valid_item_ids: HashSet<&str> = cash_items
+        .iter()
+        .map(|c| c.id.as_str())
+        .chain(holdings.iter().map(|h| h.id.as_str()))
+        .collect();
 
     let mut seen_tab_ids: HashSet<String> = HashSet::new();
     let mut visualization_tabs: Vec<VisualizationTab> =
@@ -205,14 +335,12 @@ pub fn sanitize_portfolio(input: PortfolioData) -> PortfolioData {
             trimmed_name.to_string()
         };
 
-        // Keep last node entry per item_id and prune only genuinely deleted holding IDs.
+        // Keep last node entry per item_id and prune only genuinely deleted item IDs.
         let mut deduped_reversed: Vec<CanvasNodeLayout> = Vec::with_capacity(tab.nodes.len());
         let mut seen_item_ids: HashSet<String> = HashSet::new();
         for node in tab.nodes.into_iter().rev() {
             let item_id = node.item_id.trim().to_string();
-            let is_known_item = item_id == CASH_ITEM_ID
-                || item_id == OPTIONS_ITEM_ID
-                || valid_holding_ids.contains(item_id.as_str());
+            let is_known_item = valid_item_ids.contains(item_id.as_str());
             if !is_known_item || !seen_item_ids.insert(item_id.clone()) {
                 continue;
             }
@@ -234,12 +362,13 @@ pub fn sanitize_portfolio(input: PortfolioData) -> PortfolioData {
 
     PortfolioData {
         fx_usd_to_cad,
-        cad_cash: clean_num(input.cad_cash),
-        usd_cash: clean_num(input.usd_cash),
-        options: clean_num(input.options),
+        cash_items,
         last_refreshed_at: input.last_refreshed_at,
         holdings,
         visualization_tabs,
+        legacy_cad_cash: None,
+        legacy_usd_cash: None,
+        legacy_options: None,
     }
 }
 
@@ -250,10 +379,36 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
         1.0
     };
 
-    let cad_cash = clean_num(input.cad_cash);
-    let usd_cash = clean_num(input.usd_cash);
-    let options = clean_num(input.options);
-    let total_usd_cash = (cad_cash / fx) + usd_cash;
+    struct IntermediateCashItem<'a> {
+        data: &'a CashItemData,
+        total_usd_book: f64,
+        total_usd_market: f64,
+        gain_loss_percentage: Option<f64>,
+    }
+
+    let mut total_cash_items_usd_book = 0.0;
+    let mut total_cash_items_usd_market = 0.0;
+    let mut intermediate_cash: Vec<IntermediateCashItem<'_>> =
+        Vec::with_capacity(input.cash_items.len());
+
+    for item in &input.cash_items {
+        let (cad_book, cad_market) = resolve_book_and_market(item.cad_cost_basis, item.cad_cash);
+        let (usd_book, usd_market) = resolve_book_and_market(item.usd_cost_basis, item.usd_cash);
+
+        let total_usd_book = (cad_book / fx) + usd_book;
+        let total_usd_market = (cad_market / fx) + usd_market;
+        let gain_loss_percentage = compute_gain_loss_percentage(total_usd_book, total_usd_market);
+
+        total_cash_items_usd_book += total_usd_book;
+        total_cash_items_usd_market += total_usd_market;
+
+        intermediate_cash.push(IntermediateCashItem {
+            data: item,
+            total_usd_book,
+            total_usd_market,
+            gain_loss_percentage,
+        });
+    }
 
     struct IntermediateRow<'a> {
         data: &'a HoldingData,
@@ -261,7 +416,7 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
         usd_market: f64,
         total_usd_book: f64,
         total_usd_market: f64,
-        gain_loss: f64,
+        gain_loss_percentage: Option<f64>,
     }
 
     let mut total_holdings_usd_book = 0.0;
@@ -283,7 +438,7 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
 
         let total_usd_book = (cad_book / fx) + usd_book;
         let total_usd_market = (cad_market / fx) + usd_market;
-        let gain_loss = total_usd_market - total_usd_book;
+        let gain_loss_percentage = compute_gain_loss_percentage(total_usd_book, total_usd_market);
 
         total_holdings_usd_book += total_usd_book;
         total_holdings_usd_market += total_usd_market;
@@ -294,19 +449,44 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
             usd_market,
             total_usd_book,
             total_usd_market,
-            gain_loss,
+            gain_loss_percentage,
         });
     }
 
-    let grand_total_usd_book = total_holdings_usd_book + total_usd_cash + options;
-    let grand_total_usd_market = total_holdings_usd_market + total_usd_cash + options;
-    let total_gain_loss = total_holdings_usd_market - total_holdings_usd_book;
+    let grand_total_usd_book = total_cash_items_usd_book + total_holdings_usd_book;
+    let grand_total_usd_market = total_cash_items_usd_market + total_holdings_usd_market;
+    let total_gain_loss_percentage =
+        compute_gain_loss_percentage(grand_total_usd_book, grand_total_usd_market);
 
-    let cash_percentage = if grand_total_usd_market > 0.0 {
-        (total_usd_cash / grand_total_usd_market) * 100.0
-    } else {
-        0.0
-    };
+    let cash_rows = intermediate_cash
+        .into_iter()
+        .map(|item| {
+            let book_percentage = if grand_total_usd_book > 0.0 {
+                (item.total_usd_book / grand_total_usd_book) * 100.0
+            } else {
+                0.0
+            };
+            let market_percentage = if grand_total_usd_market > 0.0 {
+                (item.total_usd_market / grand_total_usd_market) * 100.0
+            } else {
+                0.0
+            };
+
+            CashItemRowView {
+                id: item.data.id.clone(),
+                title: item.data.title.clone(),
+                cad_cost_basis: clean_opt_num(item.data.cad_cost_basis),
+                cad_cash: clean_opt_num(item.data.cad_cash),
+                usd_cost_basis: clean_opt_num(item.data.usd_cost_basis),
+                usd_cash: clean_opt_num(item.data.usd_cash),
+                total_usd_book: item.total_usd_book,
+                total_usd_market: item.total_usd_market,
+                gain_loss_percentage: item.gain_loss_percentage,
+                book_percentage,
+                market_percentage,
+            }
+        })
+        .collect();
 
     let rows = intermediate
         .into_iter()
@@ -336,7 +516,7 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
                 usd_market: row.usd_market,
                 total_usd_book: row.total_usd_book,
                 total_usd_market: row.total_usd_market,
-                gain_loss: row.gain_loss,
+                gain_loss_percentage: row.gain_loss_percentage,
                 book_percentage,
                 market_percentage,
             }
@@ -346,18 +526,16 @@ pub fn calculate_snapshot(input: &PortfolioData) -> PortfolioSnapshot {
     PortfolioSnapshot {
         summary: PortfolioSummaryView {
             fx_usd_to_cad: fx,
-            cad_cash,
-            usd_cash,
-            total_usd_cash,
-            options,
-            cash_percentage,
+            total_cash_items_usd_book,
+            total_cash_items_usd_market,
             total_holdings_usd_book,
             total_holdings_usd_market,
-            total_gain_loss,
+            total_gain_loss_percentage,
             grand_total_usd_book,
             grand_total_usd_market,
             last_refreshed_at: input.last_refreshed_at.clone(),
         },
+        cash_rows,
         rows,
         visualization_tabs: input.visualization_tabs.clone(),
     }
@@ -368,12 +546,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deserializes_legacy_portfolio_without_visualization_tabs() {
+    fn migrates_legacy_portfolio_cash_and_options_into_two_zero_gain_items() {
         let legacy_json = r#"{
             "fxUsdToCad": 1.4,
-            "cadCash": 1000,
+            "cadCash": 1400,
             "usdCash": 500,
-            "options": 0,
+            "options": 250,
             "lastRefreshedAt": null,
             "holdings": [
                 {
@@ -387,22 +565,172 @@ mod tests {
                     "usdPrice": 100,
                     "usdCostBasis": 80
                 }
+            ],
+            "visualizationTabs": [
+                {
+                    "id": "viz-1",
+                    "name": "Legacy View",
+                    "nodes": [
+                        { "itemId": "row-1", "x": 0.2, "y": 0.3, "zIndex": 1 },
+                        { "itemId": "cash", "x": 0.7, "y": 0.2, "zIndex": 2 },
+                        { "itemId": "options", "x": 0.8, "y": 0.6, "zIndex": 3 }
+                    ]
+                }
             ]
         }"#;
 
         let parsed: PortfolioData =
             serde_json::from_str(legacy_json).expect("legacy json should deserialize");
-        assert!(parsed.visualization_tabs.is_empty());
-        assert_eq!(parsed.holdings.len(), 1);
+        let cleaned = sanitize_portfolio(parsed);
+
+        assert_eq!(cleaned.cash_items.len(), 2);
+        assert_eq!(
+            cleaned.cash_items[0],
+            CashItemData {
+                id: "cash".to_string(),
+                title: "Cash".to_string(),
+                cad_cost_basis: None,
+                cad_cash: Some(1400.0),
+                usd_cost_basis: None,
+                usd_cash: Some(500.0),
+            }
+        );
+        assert_eq!(
+            cleaned.cash_items[1],
+            CashItemData {
+                id: "options".to_string(),
+                title: "Options".to_string(),
+                cad_cost_basis: None,
+                cad_cash: None,
+                usd_cost_basis: None,
+                usd_cash: Some(250.0),
+            }
+        );
+        // Existing visualization nodes for "cash" and "options" are preserved after migration.
+        assert_eq!(cleaned.visualization_tabs[0].nodes.len(), 3);
+
+        let snapshot = calculate_snapshot(&cleaned);
+        assert_eq!(snapshot.cash_rows[0].total_usd_book, 1500.0);
+        assert_eq!(snapshot.cash_rows[0].total_usd_market, 1500.0);
+        assert_eq!(snapshot.cash_rows[0].gain_loss_percentage, Some(0.0));
+        assert_eq!(snapshot.cash_rows[1].total_usd_book, 250.0);
+        assert_eq!(snapshot.cash_rows[1].total_usd_market, 250.0);
+        assert_eq!(snapshot.cash_rows[1].gain_loss_percentage, Some(0.0));
+        // Holding market = (1400/1.4) + 500 = 1500; grand total = 1500 + 1500 + 250 = 3250.
+        assert_eq!(snapshot.summary.grand_total_usd_market, 3250.0);
+
+        // Reserializing omits legacy top-level keys, and deleting all cashItems stays empty.
+        let mut emptied = cleaned.clone();
+        emptied.cash_items.clear();
+        let sanitized_emptied = sanitize_portfolio(emptied);
+        let saved_json =
+            serde_json::to_string(&sanitized_emptied).expect("serialize new format");
+        let saved_value: serde_json::Value =
+            serde_json::from_str(&saved_json).expect("valid json object");
+        assert!(saved_value.get("cadCash").is_none());
+        assert!(saved_value.get("usdCash").is_none());
+        assert!(saved_value.get("options").is_none());
+
+        let reloaded: PortfolioData =
+            serde_json::from_str(&saved_json).expect("reload empty cashItems");
+        let sanitized_reloaded = sanitize_portfolio(reloaded);
+        assert!(sanitized_reloaded.cash_items.is_empty());
+        // With "cash" and "options" deleted, their viz nodes are pruned (not hardcoded).
+        assert_eq!(sanitized_reloaded.visualization_tabs[0].nodes.len(), 1);
+        assert_eq!(
+            sanitized_reloaded.visualization_tabs[0].nodes[0].item_id,
+            "row-1"
+        );
+    }
+
+    #[test]
+    fn calculates_section0_blank_cost_basis_or_blank_market_and_explicit_gains() {
+        let data = PortfolioData {
+            fx_usd_to_cad: 1.4,
+            cash_items: vec![
+                // Dual-currency chequing account on 1 line with blank cost basis => 0 gain.
+                CashItemData {
+                    id: "cash-cibc".to_string(),
+                    title: "CIBC Chequing".to_string(),
+                    cad_cost_basis: None,
+                    cad_cash: Some(1400.0),
+                    usd_cost_basis: None,
+                    usd_cash: Some(500.0),
+                },
+                // Private equity fund carried at cost (blank current market) => 0 gain.
+                CashItemData {
+                    id: "pe-fund-a".to_string(),
+                    title: "Fund A".to_string(),
+                    cad_cost_basis: None,
+                    cad_cash: None,
+                    usd_cost_basis: Some(10000.0),
+                    usd_cash: None,
+                },
+                // Options with explicit cost basis vs current value => +$1,500 gain.
+                CashItemData {
+                    id: "opt-a".to_string(),
+                    title: "Options A".to_string(),
+                    cad_cost_basis: None,
+                    cad_cash: None,
+                    usd_cost_basis: Some(2000.0),
+                    usd_cash: Some(3500.0),
+                },
+                // Expired worthless options (explicit 0 market) => -$800 loss.
+                CashItemData {
+                    id: "opt-expired".to_string(),
+                    title: "Expired Calls".to_string(),
+                    cad_cost_basis: None,
+                    cad_cash: None,
+                    usd_cost_basis: Some(800.0),
+                    usd_cash: Some(0.0),
+                },
+            ],
+            last_refreshed_at: None,
+            holdings: vec![],
+            visualization_tabs: vec![],
+            legacy_cad_cash: None,
+            legacy_usd_cash: None,
+            legacy_options: None,
+        };
+
+        let snapshot = calculate_snapshot(&sanitize_portfolio(data));
+        assert_eq!(snapshot.cash_rows[0].total_usd_book, 1500.0);
+        assert_eq!(snapshot.cash_rows[0].total_usd_market, 1500.0);
+        assert_eq!(snapshot.cash_rows[0].gain_loss_percentage, Some(0.0));
+
+        assert_eq!(snapshot.cash_rows[1].total_usd_book, 10000.0);
+        assert_eq!(snapshot.cash_rows[1].total_usd_market, 10000.0);
+        assert_eq!(snapshot.cash_rows[1].gain_loss_percentage, Some(0.0));
+
+        assert_eq!(snapshot.cash_rows[2].total_usd_book, 2000.0);
+        assert_eq!(snapshot.cash_rows[2].total_usd_market, 3500.0);
+        assert_eq!(snapshot.cash_rows[2].gain_loss_percentage, Some(75.0));
+
+        assert_eq!(snapshot.cash_rows[3].total_usd_book, 800.0);
+        assert_eq!(snapshot.cash_rows[3].total_usd_market, 0.0);
+        assert_eq!(snapshot.cash_rows[3].gain_loss_percentage, Some(-100.0));
+
+        assert_eq!(snapshot.summary.grand_total_usd_book, 14300.0);
+        assert_eq!(snapshot.summary.grand_total_usd_market, 15000.0);
+        assert!(
+            (snapshot.summary.total_gain_loss_percentage.unwrap() - (700.0 / 14300.0 * 100.0))
+                .abs()
+                < 1e-9
+        );
     }
 
     #[test]
     fn sanitize_prunes_deleted_rows_but_preserves_broken_rows_and_clamps_coords() {
         let data = PortfolioData {
             fx_usd_to_cad: 1.4,
-            cad_cash: 0.0,
-            usd_cash: 500.0,
-            options: 100.0,
+            cash_items: vec![CashItemData {
+                id: "cash-1".to_string(),
+                title: "  CIBC USD  ".to_string(),
+                cad_cost_basis: None,
+                cad_cash: None,
+                usd_cost_basis: None,
+                usd_cash: Some(500.0),
+            }],
             last_refreshed_at: None,
             holdings: vec![
                 HoldingData {
@@ -452,34 +780,38 @@ mod tests {
                         z_index: 4,
                     },
                     CanvasNodeLayout {
-                        item_id: CASH_ITEM_ID.to_string(),
+                        item_id: "cash-1".to_string(),
                         x: 0.8,
                         y: 0.2,
                         z_index: 5,
                     },
+                    // Deleted / non-existent "options" node is pruned (not hardcoded).
                     CanvasNodeLayout {
-                        item_id: OPTIONS_ITEM_ID.to_string(),
+                        item_id: "options".to_string(),
                         x: 0.9,
                         y: 0.9,
                         z_index: 1,
                     },
                 ],
             }],
+            legacy_cad_cash: None,
+            legacy_usd_cash: None,
+            legacy_options: None,
         };
 
         let cleaned = sanitize_portfolio(data);
+        assert_eq!(cleaned.cash_items[0].title, "CIBC USD");
         assert_eq!(cleaned.visualization_tabs.len(), 1);
         let tab = &cleaned.visualization_tabs[0];
         assert_eq!(tab.name, "Core Clusters");
-        assert_eq!(tab.nodes.len(), 4);
+        assert_eq!(tab.nodes.len(), 3);
         assert_eq!(tab.nodes[0].item_id, "row-valid");
         assert_eq!(tab.nodes[0].x, 0.0);
         assert_eq!(tab.nodes[0].y, 1.0);
         assert_eq!(tab.nodes[1].item_id, "row-broken");
         assert_eq!(tab.nodes[1].x, 0.5);
         assert_eq!(tab.nodes[1].y, 0.4);
-        assert_eq!(tab.nodes[2].item_id, CASH_ITEM_ID);
-        assert_eq!(tab.nodes[3].item_id, OPTIONS_ITEM_ID);
+        assert_eq!(tab.nodes[2].item_id, "cash-1");
 
         let snapshot = calculate_snapshot(&cleaned);
         assert_eq!(snapshot.visualization_tabs, cleaned.visualization_tabs);
@@ -489,10 +821,15 @@ mod tests {
     fn calculates_short_position_with_negative_shares_and_cash_proceeds() {
         let data = PortfolioData {
             fx_usd_to_cad: 1.4,
-            cad_cash: 0.0,
-            // $10,000 initial cash + $3,000 short sale proceeds = $13,000
-            usd_cash: 13000.0,
-            options: 0.0,
+            cash_items: vec![CashItemData {
+                id: "cash-ibkr".to_string(),
+                title: "IBKR Cash".to_string(),
+                cad_cost_basis: None,
+                cad_cash: None,
+                // $10,000 initial cash + $3,000 short sale proceeds = $13,000
+                usd_cost_basis: None,
+                usd_cash: Some(13000.0),
+            }],
             last_refreshed_at: None,
             holdings: vec![
                 HoldingData {
@@ -528,6 +865,9 @@ mod tests {
                     z_index: 1,
                 }],
             }],
+            legacy_cad_cash: None,
+            legacy_usd_cash: None,
+            legacy_options: None,
         };
 
         let cleaned = sanitize_portfolio(data);
@@ -538,13 +878,15 @@ mod tests {
         let short_row = &snapshot.rows[1];
         assert_eq!(short_row.total_usd_book, -3000.0);
         assert_eq!(short_row.total_usd_market, -2500.0);
-        // Shorted at $300, now $250 => +$500 gain.
-        assert_eq!(short_row.gain_loss, 500.0);
+        // Shorted at $300, now $250 => +$500 on $3,000 short exposure => +16.666...% gain.
+        assert!(
+            (short_row.gain_loss_percentage.unwrap() - (500.0 / 3000.0 * 100.0)).abs() < 1e-9
+        );
         // Grand total market: 6000 (NVDA) - 2500 (TSLA short) + 13000 (cash incl proceeds) = 16500.
         assert_eq!(snapshot.summary.grand_total_usd_market, 16500.0);
         assert!((short_row.market_percentage - (-2500.0 / 16500.0 * 100.0)).abs() < 1e-9);
         assert!(
-            (snapshot.summary.cash_percentage
+            (snapshot.cash_rows[0].market_percentage
                 + snapshot.rows[0].market_percentage
                 + short_row.market_percentage
                 - 100.0)
