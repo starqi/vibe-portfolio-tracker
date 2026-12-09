@@ -733,6 +733,32 @@ body,
   border-color: #f59e0b;
 }
 
+.viz-card-short {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #7f1d1d;
+  gap: 2px;
+}
+
+.viz-card-short:hover {
+  border-color: #f87171;
+}
+
+.viz-card-short-tag {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .viz-card-dragging {
   cursor: grabbing;
   border-color: #2563eb;

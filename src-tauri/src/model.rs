@@ -484,4 +484,72 @@ mod tests {
         let snapshot = calculate_snapshot(&cleaned);
         assert_eq!(snapshot.visualization_tabs, cleaned.visualization_tabs);
     }
+
+    #[test]
+    fn calculates_short_position_with_negative_shares_and_cash_proceeds() {
+        let data = PortfolioData {
+            fx_usd_to_cad: 1.4,
+            cad_cash: 0.0,
+            // $10,000 initial cash + $3,000 short sale proceeds = $13,000
+            usd_cash: 13000.0,
+            options: 0.0,
+            last_refreshed_at: None,
+            holdings: vec![
+                HoldingData {
+                    id: "row-long".to_string(),
+                    cad_ticker: "".to_string(),
+                    cad_shares: 0.0,
+                    cad_price: None,
+                    cad_cost_basis: 0.0,
+                    usd_ticker: "NVDA".to_string(),
+                    usd_shares: 50.0,
+                    usd_price: Some(120.0),
+                    usd_cost_basis: 100.0,
+                },
+                HoldingData {
+                    id: "row-short".to_string(),
+                    cad_ticker: "".to_string(),
+                    cad_shares: 0.0,
+                    cad_price: None,
+                    cad_cost_basis: 0.0,
+                    usd_ticker: "TSLA".to_string(),
+                    usd_shares: -10.0,
+                    usd_price: Some(250.0),
+                    usd_cost_basis: 300.0,
+                },
+            ],
+            visualization_tabs: vec![VisualizationTab {
+                id: "viz-1".to_string(),
+                name: "Main".to_string(),
+                nodes: vec![CanvasNodeLayout {
+                    item_id: "row-short".to_string(),
+                    x: 0.25,
+                    y: 0.5,
+                    z_index: 1,
+                }],
+            }],
+        };
+
+        let cleaned = sanitize_portfolio(data);
+        assert_eq!(cleaned.holdings[1].usd_shares, -10.0);
+        assert_eq!(cleaned.visualization_tabs[0].nodes.len(), 1);
+
+        let snapshot = calculate_snapshot(&cleaned);
+        let short_row = &snapshot.rows[1];
+        assert_eq!(short_row.total_usd_book, -3000.0);
+        assert_eq!(short_row.total_usd_market, -2500.0);
+        // Shorted at $300, now $250 => +$500 gain.
+        assert_eq!(short_row.gain_loss, 500.0);
+        // Grand total market: 6000 (NVDA) - 2500 (TSLA short) + 13000 (cash incl proceeds) = 16500.
+        assert_eq!(snapshot.summary.grand_total_usd_market, 16500.0);
+        assert!((short_row.market_percentage - (-2500.0 / 16500.0 * 100.0)).abs() < 1e-9);
+        assert!(
+            (snapshot.summary.cash_percentage
+                + snapshot.rows[0].market_percentage
+                + short_row.market_percentage
+                - 100.0)
+                .abs()
+                < 1e-9
+        );
+    }
 }

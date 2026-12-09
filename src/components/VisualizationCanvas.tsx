@@ -328,6 +328,7 @@ export function VisualizationCanvas({
             );
 
             const isDragging = draggingItemId === item.itemId;
+            const showShortTag = item.isShort && box.height >= 56;
             const labelSize = clampFont(
               Math.round(Math.min(box.width * 0.145, box.height * 0.24)),
               11,
@@ -335,6 +336,11 @@ export function VisualizationCanvas({
             );
             const pctSize = clampFont(Math.round(labelSize * 0.8), 10, 15);
             const pctText = formatCardPercent(item.percentage);
+            const cardTitle = item.isShort
+              ? item.shortSharesText !== undefined
+                ? `${item.label} (Short · ${item.shortSharesText}) — ${pctText}`
+                : `${item.label} (Short) — ${pctText}`
+              : `${item.label} — ${pctText}`;
 
             return (
               <div
@@ -342,10 +348,11 @@ export function VisualizationCanvas({
                 data-testid={`viz-card-${item.itemId}`}
                 data-item-id={item.itemId}
                 data-kind={item.kind}
-                className={`viz-card viz-card-${item.kind} ${
-                  isDragging ? 'viz-card-dragging' : ''
-                }`}
-                title={`${item.label} — ${pctText}`}
+                data-short={item.isShort ? 'true' : undefined}
+                className={`viz-card viz-card-${item.kind}${
+                  item.isShort ? ' viz-card-short' : ''
+                }${isDragging ? ' viz-card-dragging' : ''}`}
+                title={cardTitle}
                 style={{
                   left: `${box.left}px`,
                   top: `${box.top}px`,
@@ -358,6 +365,7 @@ export function VisualizationCanvas({
                 onPointerUp={(e) => finishDrag(e, item.itemId)}
                 onPointerCancel={(e) => finishDrag(e, item.itemId)}
               >
+                {showShortTag && <span className="viz-card-short-tag">SHORT</span>}
                 <span
                   className="viz-card-label"
                   style={{ fontSize: `${labelSize}px` }}

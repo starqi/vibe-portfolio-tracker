@@ -20,8 +20,11 @@ export interface VizItem {
   itemId: string;
   label: string;
   kind: VizItemKind;
+  isShort: boolean;
+  shortSharesText?: string;
   usdValue: number;
   percentage: number;
+  areaPercentage: number;
 }
 
 export interface ExtractedVizItems {
@@ -49,19 +52,36 @@ function clamp(value: number, min: number, max: number): number {
   return value;
 }
 
+function formatShortSharesNote(
+  cadShares: number,
+  usdShares: number,
+): string | undefined {
+  if (cadShares !== 0 && usdShares !== 0) {
+    return `${cadShares} CAD, ${usdShares} USD`;
+  }
+  const active = usdShares !== 0 ? usdShares : cadShares;
+  if (active === 0) return undefined;
+  const abs = Math.abs(active);
+  return `${abs} ${abs === 1 ? 'share' : 'shares'} owed`;
+}
+
 /**
  * Extracts strictly non-broken items for visualization:
  * - Holdings: 1 item per row (CAD + USD combined), requires at least one ticker,
- *   totalUsdMarket > 0, and every side with non-zero shares must have a non-null price.
+ *   non-zero totalUsdMarket (negative values are valid short positions), and every
+ *   side with non-zero shares must have a non-null price.
  *   Label prefers USD ticker, falling back to CAD ticker.
  * - CASH and OPTIONS: included when USD value > 0.
- * - Percentages are normalized across visible items so they always sum to 100%.
+ * - Card areas scale by |usdValue| (gross magnitude); displayed percentages reflect
+ *   signed net weights across visible items (falling back to signed gross if net <= 0).
  */
 export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems {
   const rawItems: Array<{
     itemId: string;
     label: string;
     kind: VizItemKind;
+    isShort: boolean;
+    shortSharesText?: string;
     usdValue: number;
   }> = [];
 
@@ -85,16 +105,26 @@ export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems 
     const cadMissingPrice = hasCadShares && row.cadPrice === null;
     const usdMissingPrice = hasUsdShares && row.usdPrice === null;
 
-    if (cadMissingPrice || usdMissingPrice || row.totalUsdMarket <= 0) {
+    if (
+      cadMissingPrice ||
+      usdMissingPrice ||
+      !Number.isFinite(row.totalUsdMarket) ||
+      row.totalUsdMarket === 0
+    ) {
       hiddenBrokenCount += 1;
       continue;
     }
 
     const label = usdTicker !== '' ? usdTicker : cadTicker;
+    const isShort = row.totalUsdMarket < 0;
     rawItems.push({
       itemId: row.id,
       label,
       kind: 'holding',
+      isShort,
+      shortSharesText: isShort
+        ? formatShortSharesNote(row.cadShares, row.usdShares)
+        : undefined,
       usdValue: row.totalUsdMarket,
     });
   }
@@ -104,6 +134,7 @@ export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems 
       itemId: CASH_ITEM_ID,
       label: 'CASH',
       kind: 'cash',
+      isShort: false,
       usdValue: snapshot.summary.totalUsdCash,
     });
   }
@@ -113,18 +144,31 @@ export function extractVizItems(snapshot: PortfolioSnapshot): ExtractedVizItems 
       itemId: OPTIONS_ITEM_ID,
       label: 'OPTIONS',
       kind: 'options',
+      isShort: false,
       usdValue: snapshot.summary.options,
     });
   }
 
-  const totalVisibleUsd = rawItems.reduce((sum, item) => sum + item.usdValue, 0);
+  const totalNetVisibleUsd = rawItems.reduce((sum, item) => sum + item.usdValue, 0);
+  const totalAbsVisibleUsd = rawItems.reduce(
+    (sum, item) => sum + Math.abs(item.usdValue),
+    0,
+  );
+  const pctDenominator =
+    totalNetVisibleUsd > 0 ? totalNetVisibleUsd : totalAbsVisibleUsd;
 
   const items: VizItem[] = rawItems
     .map((item) => ({
       ...item,
-      percentage: totalVisibleUsd > 0 ? (item.usdValue / totalVisibleUsd) * 100 : 0,
+      percentage: pctDenominator > 0 ? (item.usdValue / pctDenominator) * 100 : 0,
+      areaPercentage:
+        totalAbsVisibleUsd > 0
+          ? (Math.abs(item.usdValue) / totalAbsVisibleUsd) * 100
+          : 0,
     }))
     .sort((a, b) => {
+      const absDiff = Math.abs(b.usdValue) - Math.abs(a.usdValue);
+      if (absDiff !== 0) return absDiff;
       if (b.usdValue !== a.usdValue) return b.usdValue - a.usdValue;
       const byLabel = a.label.localeCompare(b.label);
       if (byLabel !== 0) return byLabel;
@@ -158,7 +202,7 @@ export function computeRectSizes(
   const idealTotalArea = canvasArea * TARGET_AREA_COVERAGE;
 
   const rawDims = items.map((item) => {
-    const area = idealTotalArea * (Math.max(item.percentage, 0) / 100);
+    const area = idealTotalArea * (Math.max(item.areaPercentage, 0) / 100);
     const width = Math.sqrt(area * CARD_ASPECT_RATIO);
     const height = Math.sqrt(area / CARD_ASPECT_RATIO);
     return { itemId: item.itemId, width, height };
@@ -473,7 +517,8 @@ export function bringNodeToFront(
 }
 
 export function formatCardPercent(value: number): string {
-  if (value > 0 && value < 1) {
+  const abs = Math.abs(value);
+  if (abs > 0 && abs < 1) {
     return `${value.toFixed(2)}%`;
   }
   return `${value.toFixed(1)}%`;
